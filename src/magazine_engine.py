@@ -837,3 +837,16 @@ def cmd_publish() -> None:
     published.append(draft)
     save_json(PUBLISHED_PATH, published)
     PENDING_DRAFT_PATH.unlink(missing_ok=True)
+
+def main() -> None:
+    if len(sys.argv) < 2 or sys.argv[1] not in ("draft", "publish"):
+        print("사용법: python src/magazine_engine.py [draft|publish]", file=sys.stderr)
+        sys.exit(1)
+    if sys.argv[1] == "draft":
+        cmd_draft()
+    else:
+        cmd_publish()
+
+
+if __name__ == "__main__":
+    main()
