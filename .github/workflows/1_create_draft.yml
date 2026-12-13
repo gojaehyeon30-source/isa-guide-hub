@@ -1,0 +1,38 @@
+name: 1. Create Draft and Request Approval
+
+on:
+  schedule:
+    - cron: '30 23 * * 0,3'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  create-draft:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Generate Draft and Run Compliance Guardrail
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python src/magazine_engine.py draft
+
+      - name: Save pending draft and state
+        run: |
+          git config user.name "CPA-Magazine-Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A data/ drafts/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: save pending article draft for approval"
+            git push
+          fi
