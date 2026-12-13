@@ -24,10 +24,8 @@ PUBLISHED_PATH = DATA_DIR / "published_posts.json"
 STATE_PATH = DATA_DIR / "state.json"
 PENDING_DRAFT_PATH = DRAFTS_DIR / "pending_draft.json"
 
-GEMINI_FALLBACK_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
+PREFERRED_START_MODELS = [
+    "gemini-3.8-flash",
 ]
 
 
@@ -148,6 +146,69 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
     raise ValueError("AI 응답이 JSON 객체 형식이 아닙니다.")
 
 
+def parse_gemini_version(model_id: str) -> tuple[int, int]:
+    m = re.search(r"gemini-(\d+)(?:\.(\d+))?", model_id.lower())
+    if not m:
+        return (0, 0)
+    return (int(m.group(1)), int(m.group(2) or 0))
+
+
+def discover_gemini_models(api_key: str) -> list[str]:
+    candidates: list[str] = list(PREFERRED_START_MODELS)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={urllib.parse.quote(api_key)}"
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+
+        discovered: list[str] = []
+        skip_keywords = (
+            "embedding",
+            "aqa",
+            "imagen",
+            "veo",
+            "tts",
+            "audio",
+            "robotics",
+            "computer-use",
+            "image",
+            "learnlm",
+        )
+        for m in data.get("models", []):
+            name = str(m.get("name", ""))
+            methods = m.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            model_id = name.replace("models/", "").strip()
+            low = model_id.lower()
+            if not low.startswith("gemini-"):
+                continue
+            if any(skip in low for skip in skip_keywords):
+                continue
+            discovered.append(model_id)
+
+        def sort_key(mid: str) -> tuple[int, int, int, int, int, str]:
+            low = mid.lower()
+            major, minor = parse_gemini_version(mid)
+            is_flash = 0 if "flash" in low else 1
+            is_preview = 1 if ("preview" in low or "exp" in low) else 0
+            is_lite = 1 if "lite" in low else 0
+            return (is_flash, is_preview, -major, -minor, is_lite, mid)
+
+        discovered.sort(key=sort_key)
+        log(f"[INFO] API에서 조회된 활성 텍스트 모델: {discovered[:8]}")
+        for mid in discovered:
+            if mid not in candidates:
+                candidates.append(mid)
+    except Exception as e:
+        log(f"[WARN] 모델 목록 자동 조회 실패 (기본 후보 사용): {e}")
+
+    for fallback in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        if fallback not in candidates:
+            candidates.append(fallback)
+    return candidates[:6]
+
+
 def run_compliance_check(article: dict[str, Any], config: dict[str, Any]) -> tuple[bool, list[str]]:
     errors: list[str] = []
     disclosure = (config.get("disclosure_text") or "").strip()
@@ -218,8 +279,10 @@ def generate_gemini_draft(
         "sections ([{heading, paragraphs, bullets}] 3개 섹션), closing."
     )
 
-    last_error = "알 수 없는 오류"
-    for model in GEMINI_FALLBACK_MODELS:
+    models_to_try = discover_gemini_models(api_key)
+    error_records: list[str] = []
+
+    for model in models_to_try:
         log(f"[INFO] Gemini 모델 호출 시도: {model}")
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -244,8 +307,9 @@ def generate_gemini_draft(
 
             candidates = data.get("candidates") or []
             if not candidates:
-                last_error = f"{model}: 응답 후보가 비어 있습니다 ({data})"
-                log(f"[WARN] {last_error}")
+                err_msg = f"{model}: 응답 후보 비어 있음"
+                error_records.append(err_msg)
+                log(f"[WARN] {err_msg}")
                 continue
 
             parts = candidates[0].get("content", {}).get("parts", [])
@@ -265,8 +329,9 @@ def generate_gemini_draft(
             article["target_campaigns"] = cleaned_targets
 
             if not article.get("title") or not article.get("intro") or not article.get("sections"):
-                last_error = f"{model}: 필수 본문 항목(title/intro/sections) 누락"
-                log(f"[WARN] {last_error}")
+                err_msg = f"{model}: 필수 본문 항목(title/intro/sections) 누락"
+                error_records.append(err_msg)
+                log(f"[WARN] {err_msg}")
                 continue
 
             log(f"[OK] Gemini 초안 생성 성공 (모델: {model}, ID: {article['content_id']})")
@@ -274,15 +339,18 @@ def generate_gemini_draft(
 
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
-            last_error = f"{model} HTTP {e.code}: {err_body[:300]}"
-            log(f"[WARN] Gemini API 실패 -> {last_error}")
+            short_body = err_body.replace("\n", " ")[:220]
+            err_msg = f"{model} HTTP {e.code}: {short_body}"
+            error_records.append(err_msg)
+            log(f"[WARN] Gemini API 실패 -> {err_msg}")
             if e.code in (400, 401, 403) and ("API_KEY_INVALID" in err_body or "API key not valid" in err_body):
-                return None, f"API 키가 유효하지 않습니다 ({last_error})"
+                return None, f"API 키가 유효하지 않습니다 ({err_msg})"
         except Exception as e:
-            last_error = f"{model} 예외: {e}"
-            log(f"[WARN] Gemini API 실패 -> {last_error}")
+            err_msg = f"{model} 예외: {e}"
+            error_records.append(err_msg)
+            log(f"[WARN] Gemini API 실패 -> {err_msg}")
 
-    return None, last_error
+    return None, "\n".join(error_records[:4]) if error_records else "알 수 없는 오류"
 
 
 def cmd_draft() -> None:
