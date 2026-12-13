@@ -1,0 +1,64 @@
+name: 2. Check Approval and Auto-Publish
+
+on:
+  schedule:
+    - cron: '0 3,11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  check-and-build:
+    runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.publish_step.outputs.published }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check Telegram Approval and Build Site
+        id: publish_step
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python src/magazine_engine.py publish
+
+      - name: Commit published site and state
+        run: |
+          git config user.name "CPA-Magazine-Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A data/ drafts/ docs/
+          if ! git diff --cached --quiet; then
+            git commit -m "feat: auto-publish approved CPA magazine article"
+            git push
+          fi
+
+      - name: Upload GitHub Pages artifact
+        if: steps.publish_step.outputs.published == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: check-and-build
+    if: needs.check-and-build.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
