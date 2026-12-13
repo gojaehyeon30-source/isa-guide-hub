@@ -1,0 +1,39 @@
+{
+  "site_title": "이사·입주 실전가이드",
+  "site_subtitle": "포장이사·원룸 소형이사·입주청소 비용 기준과 자격 체크리스트",
+  "site_url": "",
+  "contact_email": "contact@example.com",
+  "disclosure_text": "이 포스팅은 제휴마케팅(디비디비딥) 활동의 일환으로, 링크를 통해 유효한 견적 상담이 완료될 경우 일정액의 수수료를 제공받을 수 있습니다.",
+  "forbidden_terms": [
+    "심형탁",
+    "무조건 무료",
+    "반값 특가",
+    "50% 할인",
+    "파격 할인",
+    "100% 보장",
+    "무조건 승인"
+  ],
+  "campaigns": {
+    "modoo24": {
+      "name": "모두이사 무료 비교견적",
+      "short_desc": "포장·반포장·보관·사무실이사 (이사일 60일 이내 / 제주 제외)",
+      "cta_text": "모두이사 최대 3곳 비교견적 확인하기",
+      "url": "https://dbdbdeep.com/site19/land/modoo24/modoo24.html",
+      "cutoff_days": 60
+    },
+    "yongdal24": {
+      "name": "용달이사참잘하는집 확정 견적",
+      "short_desc": "원룸·투룸 소형이사 (단순 짐운반 제외 / 이사일 90일 이내)",
+      "cta_text": "용달이사참잘하는집 1분 견적 확인하기",
+      "url": "https://dbdbdeep.com/site19/land/yongdal24/index.html",
+      "cutoff_days": 90
+    },
+    "modooclean": {
+      "name": "모두클린 입주·이사청소 견적",
+      "short_desc": "친환경 세제·무료 스팀·피톤치드 포함 (청소일 60일 이내)",
+      "cta_text": "모두클린 입주·이사청소 무료 견적 보기",
+      "url": "http://modooclean.com/landing/p4",
+      "cutoff_days": 60
+    }
+  }
+}
