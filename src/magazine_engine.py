@@ -31,6 +31,10 @@ GEMINI_FALLBACK_MODELS = [
 ]
 
 
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
 def now_kst() -> datetime:
     return datetime.now(KST)
 
@@ -64,7 +68,7 @@ def telegram_request(method: str, payload: dict[str, Any] | None = None) -> dict
     if not token:
         raise RuntimeError("GitHub Secrets에 TELEGRAM_BOT_TOKEN이 설정되지 않았습니다.")
 
-    url = f"[https://api.telegram.org/bot](https://api.telegram.org/bot){token}/{method}"
+    url = f"https://api.telegram.org/bot{token}/{method}"
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
@@ -102,6 +106,7 @@ def send_telegram(message: str) -> None:
                 "disable_web_page_preview": True,
             },
         )
+    log("[OK] 텔레그램 메시지 전송 성공")
 
 
 def fetch_updates(offset: int) -> list[dict[str, Any]]:
@@ -150,15 +155,15 @@ def run_compliance_check(article: dict[str, Any], config: dict[str, Any]) -> tup
         errors.append("최상단 경제적 이해관계(제휴 고지) 문구가 누락되었거나 불완전합니다.")
 
     full_text_parts = [
-        article.get("title", ""),
-        article.get("meta_description", ""),
-        article.get("intro", ""),
-        article.get("closing", ""),
+        str(article.get("title", "")),
+        str(article.get("meta_description", "")),
+        str(article.get("intro", "")),
+        str(article.get("closing", "")),
     ]
     for sec in article.get("sections", []):
-        full_text_parts.append(sec.get("heading", ""))
-        full_text_parts.extend(sec.get("paragraphs", []))
-        full_text_parts.extend(sec.get("bullets", []))
+        full_text_parts.append(str(sec.get("heading", "")))
+        full_text_parts.extend(str(p) for p in sec.get("paragraphs", []))
+        full_text_parts.extend(str(b) for b in sec.get("bullets", []))
 
     full_text = " ".join(full_text_parts)
 
@@ -183,6 +188,7 @@ def generate_gemini_draft(
 ) -> tuple[dict[str, Any] | None, str | None]:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
+        log("[WARN] GEMINI_API_KEY 환경 변수가 비어 있습니다.")
         return None, "NO_KEY"
 
     published_slugs = {p.get("slug", "") for p in published}
@@ -214,8 +220,9 @@ def generate_gemini_draft(
 
     last_error = "알 수 없는 오류"
     for model in GEMINI_FALLBACK_MODELS:
+        log(f"[INFO] Gemini 모델 호출 시도: {model}")
         url = (
-            "[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/)"
+            "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent?key={urllib.parse.quote(api_key)}"
         )
         payload = {
@@ -238,13 +245,13 @@ def generate_gemini_draft(
             candidates = data.get("candidates") or []
             if not candidates:
                 last_error = f"{model}: 응답 후보가 비어 있습니다 ({data})"
+                log(f"[WARN] {last_error}")
                 continue
 
             parts = candidates[0].get("content", {}).get("parts", [])
             raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
             article = extract_json_object(raw_text)
 
-            # 필수 필드 보정
             article["content_id"] = str(article.get("content_id") or next_id).strip()
             article["slug"] = sanitize_slug(str(article.get("slug") or ""), published_slugs)
             article["category"] = str(article.get("category") or "이사 준비·비용 가이드").strip()
@@ -259,34 +266,38 @@ def generate_gemini_draft(
 
             if not article.get("title") or not article.get("intro") or not article.get("sections"):
                 last_error = f"{model}: 필수 본문 항목(title/intro/sections) 누락"
+                log(f"[WARN] {last_error}")
                 continue
 
-            print(f"Gemini 초안 생성 성공 (모델: {model}, ID: {article['content_id']})")
+            log(f"[OK] Gemini 초안 생성 성공 (모델: {model}, ID: {article['content_id']})")
             return article, None
 
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
             last_error = f"{model} HTTP {e.code}: {err_body[:300]}"
-            print(f"Gemini API 실패 -> {last_error}", file=sys.stderr)
+            log(f"[WARN] Gemini API 실패 -> {last_error}")
             if e.code in (400, 401, 403) and ("API_KEY_INVALID" in err_body or "API key not valid" in err_body):
                 return None, f"API 키가 유효하지 않습니다 ({last_error})"
         except Exception as e:
             last_error = f"{model} 예외: {e}"
-            print(f"Gemini API 실패 -> {last_error}", file=sys.stderr)
+            log(f"[WARN] Gemini API 실패 -> {last_error}")
 
     return None, last_error
 
 
 def cmd_draft() -> None:
+    log("[START] draft 모드 실행 시작")
     DRAFTS_DIR.mkdir(parents=True, exist_ok=True)
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     config = load_json(SITE_CONFIG_PATH, {})
     state = load_json(STATE_PATH, {"last_update_id": 0})
     published = load_json(PUBLISHED_PATH, [])
     published_slugs = {p["slug"] for p in published}
+    log(f"[INFO] 누적 발행 글 수: {len(published)}편")
 
     if PENDING_DRAFT_PATH.exists():
         pending = load_json(PENDING_DRAFT_PATH, {})
+        log(f"[INFO] 이미 승인 대기 중인 초안 발견: {pending.get('content_id', '')}")
         send_telegram(
             "📌 <b>[승인 대기 중인 초안이 이미 있습니다]</b>\n\n"
             f"• 제목: {html.escape(pending.get('title', ''))}\n"
@@ -300,10 +311,12 @@ def cmd_draft() -> None:
     for item in queue:
         if item["slug"] not in published_slugs:
             next_article = item
+            log(f"[INFO] 대기열에서 다음 글 선택: {item['content_id']}")
             break
 
     ai_error = None
     if next_article is None:
+        log("[INFO] 대기열 소진 -> Gemini AI 자동 초안 생성 진입")
         next_article, ai_error = generate_gemini_draft(config, published)
 
     if next_article is None:
@@ -326,6 +339,7 @@ def cmd_draft() -> None:
 
     passed, errors = run_compliance_check(next_article, config)
     if not passed:
+        log(f"[BLOCK] 약관 검수 차단: {errors}")
         err_lines = "\n".join([f"• {html.escape(err)}" for err in errors])
         send_telegram(
             "🚫 <b>[약관 검수 에이전트: 발행 차단]</b>\n\n"
@@ -362,7 +376,7 @@ def cmd_draft() -> None:
         "(발행 취소는 <code>반려</code> 입력)"
     )
     send_telegram(msg)
-    print("초안 저장 및 텔레그램 승인 요청 완료.")
+    log("[DONE] 초안 저장 및 텔레그램 승인 요청 완료.")
 
 
 BASE_CSS = """
@@ -774,11 +788,12 @@ def build_site(config: dict[str, Any], published: list[dict[str, Any]]) -> None:
         urls = [f"{site_url}/", f"{site_url}/about.html", f"{site_url}/disclosure.html", f"{site_url}/privacy.html"]
         urls.extend([f"{site_url}/posts/{p['slug']}.html" for p in published])
         url_tags = "\n".join([f"  <url><loc>{html.escape(u)}</loc></url>" for u in urls])
-        sitemap = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="[http://www.sitemaps.org/schemas/sitemap/0.9](http://www.sitemaps.org/schemas/sitemap/0.9)">\n{url_tags}\n</urlset>\n'
+        sitemap = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{url_tags}\n</urlset>\n'
         (DOCS_DIR / "sitemap.xml").write_text(sitemap, encoding="utf-8")
 
 
 def cmd_publish() -> None:
+    log("[START] publish 모드 실행 시작")
     DRAFTS_DIR.mkdir(parents=True, exist_ok=True)
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     config = load_json(SITE_CONFIG_PATH, {})
@@ -786,7 +801,7 @@ def cmd_publish() -> None:
     published = load_json(PUBLISHED_PATH, [])
 
     if not PENDING_DRAFT_PATH.exists():
-        print("승인 대기 중인 초안이 없습니다.")
+        log("[INFO] 승인 대기 중인 초안이 없습니다.")
         write_github_output("published", "false")
         return
 
@@ -821,7 +836,7 @@ def cmd_publish() -> None:
         return
 
     if decision != "APPROVE":
-        print("아직 텔레그램 '승인' 답장이 도착하지 않았습니다.")
+        log("[INFO] 아직 텔레그램 '승인' 답장이 도착하지 않았습니다.")
         write_github_output("published", "false")
         return
 
@@ -837,6 +852,22 @@ def cmd_publish() -> None:
     published.append(draft)
     save_json(PUBLISHED_PATH, published)
     PENDING_DRAFT_PATH.unlink(missing_ok=True)
+
+    build_site(config, published)
+    site_url = get_site_url(config)
+    article_url = f"{site_url}/posts/{draft['slug']}.html" if site_url else "(GitHub Pages 주소 확인)"
+
+    send_telegram(
+        "🚀 <b>[웹 매거진 자동 디자인·발행 완료!]</b>\n\n"
+        f"• <b>문서 ID:</b> {html.escape(draft['content_id'])}\n"
+        f"• <b>제목:</b> {html.escape(draft['title'])}\n"
+        f"• <b>라이브 주소:</b> {html.escape(article_url)}\n"
+        f"• <b>누적 발행 글:</b> {len(published)}편\n\n"
+        "⏱️ GitHub Pages 배포 완료까지 약 30초 소요됩니다."
+    )
+    write_github_output("published", "true")
+    log("[DONE] 승인 확인 및 웹사이트 빌드 완료.")
+
 
 def main() -> None:
     if len(sys.argv) < 2 or sys.argv[1] not in ("draft", "publish"):
