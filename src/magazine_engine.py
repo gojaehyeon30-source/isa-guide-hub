@@ -602,6 +602,14 @@ def render_layout(title: str, description: str, body_html: str, config: dict[str
   <meta property="og:title" content="{html.escape(title)}" />
   <meta property="og:description" content="{html.escape(description)}" />
   <style>{BASE_CSS}</style>
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-67N2BXK19B"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){{dataLayer.push(arguments);}}
+    gtag('js', new Date());
+    gtag('config', 'G-67N2BXK19B');
+  </script>
 </head>
 <body>
   <header>
